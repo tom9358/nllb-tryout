@@ -39,11 +39,15 @@ class RunConfig:
 
     # Training parameters
     batch_size: int = 25
+    # Split each batch into this many micro-batches to save GPU memory. The
+    # update is identical to the full batch (token-weighted loss).
+    grad_accum_steps: int = 1
     learning_rate: float = 1e-4
     max_chars: int | None = 200
     max_length: int = 43  # Tokens
     warmup_steps: int = 110
     num_epochs: int = 12
+    keep_last_checkpoint_only: bool = False  # delete earlier epochN dirs
     sampling_temperature: float = (
         5.0  # Temperature for balanced corpus sampling (1=proportional, inf=equal)
     )

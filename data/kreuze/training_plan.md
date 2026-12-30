@@ -50,8 +50,11 @@ the corresponding language. Matching ignores casing and whitespace
 differences. With the historical five-language Tatoeba snapshot used for
 #34, this removed 40 Kreuze training pairs and left 102,318.
 
-The overlap count depends on the configured Tatoeba languages because they
-jointly determine the global held-out sentence IDs.
+The overlap count depends on the configured Tatoeba languages because each
+language pair contributes its own validation text. Until December 2026 the
+language set also changed which sentence IDs were held out; the hold-out is
+now a seeded per-ID hash, so a sentence's split no longer depends on the
+other languages or on the Tatoeba export date.
 
 The exact Tatoeba snapshot used for #34 was not archived. It contained 13,587
 raw Dutch–Gronings pairs and produced 13,038 training pairs plus 549 validation
@@ -856,6 +859,71 @@ The remaining questions are intentionally outside #34:
 Repeated seeds, explicit clean/synthetic weighting, direction-specific
 weighting and synthetic-quality filtering remain possible later experiments,
 but the #34 results do not currently justify separate issues for them.
+
+## December 2026 follow-up: French (#35) and a doubled clean finish (#37)
+
+Both questions were tested with three training seeds (9358, 1, 2) of the
+best recipe from #34: NLLB 1.3B, eight pooled `focus_total` epochs with the
+Gemma/Kreuze corpus, then a clean multilingual Tatoeba finish.
+
+- **Data:** one Tatoeba export (downloaded 2026-12-27) for every run, split
+  with the stable hash hold-out. Both language sets therefore share the same
+  556 Dutch–Gronings validation pairs and 13,265 training pairs.
+- **Training:** batch 256 was run as 2 or 4 token-weighted micro-batches
+  (`grad_accum_steps`) to fit on 44 GB GPUs. The arms differ only in the
+  language set.
+- **Clean finish:** two epochs (`--num-epochs 2`). Epoch 1 is the usual
+  one-pass finish; with alternating directions, epoch 2 gives every clean pair
+  once in its other direction (#37). Both run at the same 104 steps per epoch.
+
+These scores are not comparable with the tables above, which used an older
+export and a different validation split.
+
+Tatoeba validation (all 556 pairs), mean of three seeds, with per-seed BLEU:
+
+| Languages | Clean finish | Dutch→Gronings BLEU (per seed) | chrF | Gronings→Dutch BLEU (per seed) | chrF |
+|---|---|---|---:|---|---:|
+| nld, gos, eng, deu, spa | 1 epoch | 67.83 (66.11, 68.14, 69.26) | 83.51 | 80.70 (80.28, 81.12, 80.72) | 88.49 |
+| nld, gos, eng, deu, spa | 2 epochs | 68.06 (68.61, 67.56, 68.00) | 83.59 | 80.72 (80.31, 80.54, 81.32) | 88.42 |
+| + fra | 1 epoch | 67.33 (67.97, 66.35, 67.67) | 83.38 | 81.29 (81.09, 81.65, 81.14) | 88.95 |
+| + fra | 2 epochs | 67.97 (68.28, 66.77, 68.87) | 83.55 | 81.06 (81.09, 81.18, 80.92) | 88.89 |
+
+Paired-bootstrap differences of the seed means (95% intervals, 1,000
+resamples of the validation set; `sidetracks/kreuze/compare_clean_finishes.py`):
+
+| Comparison | Dutch→Gronings BLEU | Gronings→Dutch BLEU |
+|---|---|---|
+| 2-epoch vs 1-epoch finish, five languages | +0.22 [-1.11, +1.52] | +0.02 [-0.78, +0.84] |
+| 2-epoch vs 1-epoch finish, + French | +0.64 [-0.59, +1.90] | -0.23 [-1.09, +0.65] |
+| + French vs five languages, 1-epoch finish | -0.50 [-1.95, +1.09] | +0.59 [-0.26, +1.51] |
+
+Secondary metrics, seed means at the 1-epoch / 2-epoch finish:
+
+| Metric | Five languages | + French |
+|---|---|---|
+| Kreuze Dutch→Gronings BLEU | 53.14 / 52.93 | 53.22 / 52.69 |
+| Kreuze Gronings→Dutch BLEU | 70.19 / 69.85 | 69.73 / 69.80 |
+| Macro BLEU, 18 shared supporting directions | 57.92 / 57.85 | 57.63 / 57.72 |
+
+Conclusions:
+
+- **Training seed:** the same configuration ranges from 66.11 to 69.26
+  Dutch→Gronings BLEU across seeds. Single-seed differences below roughly
+  2–3 BLEU, including several in the tables above, cannot separate recipes.
+- **Doubled clean finish (#37):** no measurable effect on any primary or
+  secondary metric. The second direction pass costs another 104 steps for no
+  detectable gain, so one clean epoch remains the default.
+- **French (#35):** no measurable effect on Dutch→Gronings, Kreuze or the
+  shared supporting directions; their macro BLEU falls by about 0.3. The only
+  hint of a gain is Gronings→Dutch, +0.6 BLEU with an interval that still
+  includes zero. With a fixed supporting budget, French mostly dilutes the
+  other pairs, so the five-language set remains the default.
+
+Run artifacts are under `checkpoints/*-kreuze-phase2b-clean-from-epoch8-seed{9358,1,2}-202612*`.
+Each clean-finish run has full-validation metrics in
+`eval/kreuze-phase2-full-validation/` and cached Dutch–Gronings translations
+in `tatoeba_nld_gos_validation_hyps.json` in each epoch checkpoint. The pooled
+base runs keep only their epoch-8 checkpoint.
 
 ## Token-length measurement
 

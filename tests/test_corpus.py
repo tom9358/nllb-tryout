@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 
 from nllb_try.config import RunConfig
@@ -9,6 +10,7 @@ from nllb_try.corpus import (
     ParallelFileCorpus,
     TatoebaCorpus,
     _global_tatoeba_split,
+    _is_held_out,
     _remove_tatoeba_validation_overlap,
 )
 
@@ -42,6 +44,15 @@ class TatoebaCorpusTests(unittest.TestCase):
         )
         self.assertEqual(len(corpus.df_train) + len(corpus.df_validate), 100)
         self.assertGreater(len(corpus.df_validate), 0)
+
+    def test_hold_out_does_not_depend_on_other_ids(self):
+        ids = np.arange(1, 200_001)
+        alone = _is_held_out(ids[:1000])
+        with_more_ids = _is_held_out(ids)[:1000]
+
+        np.testing.assert_array_equal(alone, with_more_ids)
+        self.assertAlmostEqual(with_more_ids.mean(), 0.02, delta=0.01)
+        self.assertAlmostEqual(_is_held_out(ids).mean(), 0.02, delta=0.001)
 
 
 class ValidationOverlapTests(unittest.TestCase):

@@ -37,6 +37,22 @@ RECIPE = dict(
 )
 
 
+def with_batch_size(cfg: RunConfig, batch_size: int | None) -> RunConfig:
+    """Override the recipe batch size, keeping warmup at the same sample count.
+
+    Non-default batch sizes are tagged in the run id (``-bs64``) so their run
+    directories cannot be confused with recipe runs of the same seed.
+    """
+    if batch_size is None or batch_size == cfg.batch_size:
+        return cfg
+    return replace(
+        cfg,
+        batch_size=batch_size,
+        warmup_steps=round(cfg.warmup_steps * cfg.batch_size / batch_size),
+        run_id=f"{cfg.run_id}-bs{batch_size}",
+    )
+
+
 def focus_pair(cfg: RunConfig) -> tuple[str, str]:
     return (cfg.similar_lang_nllb, cfg.new_lang_nllb)
 
@@ -141,14 +157,21 @@ def get_source_checkpoint(
 
 
 def build_continuation(
-    variant: str, source_run: Path, device: str, source_epoch: int | None = None
+    variant: str,
+    source_run: Path,
+    device: str,
+    source_epoch: int | None = None,
+    num_epochs: int = 1,
+    grad_accum_steps: int = 1,
 ) -> tuple[list[BaseParallelCorpus], RunConfig]:
-    """One-epoch continuation of a ``build_experiment`` run.
+    """Short continuation of a ``build_experiment`` run (one epoch by default).
 
     ``clean`` and ``control`` train on Tatoeba only; ``pooled`` keeps the extra
     parallel data. The budget is twice the Tatoeba focus size, so the focus half
-    is one full pass over the Tatoeba focus pair. Languages and data paths are
-    taken from the source run.
+    of each epoch is one full pass over the Tatoeba focus pair. With the
+    alternating direction strategy, two epochs give every focus pair exactly
+    once in each direction (issue #37). Languages and data paths are taken
+    from the source run.
     """
     source_run = Path(source_run)
     source_config = json.loads((source_run / "run_config.json").read_text())
@@ -177,7 +200,8 @@ def build_continuation(
         model_cache_path=source_config["model_cache_path"],
         **RECIPE,
         learning_rate=1e-4,
-        num_epochs=1,
+        num_epochs=num_epochs,
+        grad_accum_steps=grad_accum_steps,
         warmup_steps=0,
         direction_epoch_offset=source_epoch,
         device=device,

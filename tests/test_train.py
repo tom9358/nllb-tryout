@@ -4,13 +4,16 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
+import torch
+from transformers import M2M100Config, M2M100ForConditionalGeneration
 
 from nllb_try.config import RunConfig
 from nllb_try.corpus import BaseParallelCorpus
-from nllb_try.recipe import _get_pooled_focus_size, get_source_checkpoint
+from nllb_try.recipe import _get_pooled_focus_size, get_source_checkpoint, with_batch_size
 from nllb_try.train import (
     _get_direction_mask,
     _get_model_initialization,
+    forward_backward,
     get_balanced_df,
     get_training_budget,
 )
@@ -179,6 +182,61 @@ class ModelInitializationTests(unittest.TestCase):
 
             self.assertEqual(checkpoint, expected)
             self.assertEqual(source_epoch, 8)
+
+
+class BatchSizeOverrideTests(unittest.TestCase):
+    def test_warmup_keeps_sample_count_and_run_id_is_tagged(self):
+        cfg = RunConfig(batch_size=256, warmup_steps=70, run_id="run")
+
+        small = with_batch_size(cfg, 64)
+
+        self.assertEqual(small.batch_size, 64)
+        self.assertEqual(small.warmup_steps, 280)
+        self.assertEqual(small.run_id, "run-bs64")
+        self.assertIs(with_batch_size(cfg, 256), cfg)
+
+
+class GradientAccumulationTests(unittest.TestCase):
+    def test_micro_batches_match_full_batch(self):
+        torch.manual_seed(0)
+        config = M2M100Config(
+            vocab_size=32,
+            d_model=16,
+            encoder_layers=1,
+            decoder_layers=1,
+            encoder_attention_heads=2,
+            decoder_attention_heads=2,
+            encoder_ffn_dim=32,
+            decoder_ffn_dim=32,
+            max_position_embeddings=32,
+            dropout=0.0,
+            attention_dropout=0.0,
+            activation_dropout=0.0,
+            pad_token_id=1,
+            decoder_start_token_id=2,
+        )
+        model = M2M100ForConditionalGeneration(config).eval()
+        input_ids = torch.randint(3, 32, (5, 7))
+        attention_mask = torch.ones_like(input_ids)
+        attention_mask[3:, 4:] = 0
+        labels = torch.randint(3, 32, (5, 6))
+        # Uneven label lengths make the token weighting matter.
+        labels[0, 2:] = -100
+        labels[4, 5:] = -100
+
+        results = []
+        for grad_accum_steps in (1, 3):
+            model.zero_grad(set_to_none=True)
+            loss = forward_backward(
+                model, input_ids, attention_mask, labels, grad_accum_steps
+            )
+            grads = [p.grad.clone() for p in model.parameters() if p.grad is not None]
+            results.append((loss, grads))
+
+        (full_loss, full_grads), (micro_loss, micro_grads) = results
+        torch.testing.assert_close(micro_loss, full_loss)
+        for micro_grad, full_grad in zip(micro_grads, full_grads):
+            torch.testing.assert_close(micro_grad, full_grad, atol=1e-6, rtol=1e-5)
 
 
 if __name__ == "__main__":
