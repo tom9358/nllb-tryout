@@ -50,8 +50,11 @@ the corresponding language. Matching ignores casing and whitespace
 differences. With the historical five-language Tatoeba snapshot used for
 #34, this removed 40 Kreuze training pairs and left 102,318.
 
-The overlap count depends on the configured Tatoeba languages because they
-jointly determine the global held-out sentence IDs.
+The overlap count depends on the configured Tatoeba languages because each
+language pair contributes its own validation text. Until December 2026 the
+language set also changed which sentence IDs were held out; the hold-out is
+now a seeded per-ID hash, so a sentence's split no longer depends on the
+other languages or on the Tatoeba export date.
 
 The exact Tatoeba snapshot used for #34 was not archived. It contained 13,587
 raw Dutch–Gronings pairs and produced 13,038 training pairs plus 549 validation

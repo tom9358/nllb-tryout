@@ -344,6 +344,46 @@ def tokenize_mixed_langs(
     return input_ids_tensor, attention_mask_tensor
 
 
+def forward_backward(
+    model,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    labels: torch.Tensor,
+    grad_accum_steps: int = 1,
+) -> torch.Tensor:
+    """Accumulate gradients for one batch, optionally in micro-batches.
+
+    Each micro-batch loss is weighted by its share of the batch's target
+    tokens, so gradients and the returned loss match one full-batch pass.
+    """
+    if grad_accum_steps < 1:
+        raise ValueError("grad_accum_steps must be at least 1.")
+    if grad_accum_steps == 1:
+        loss = model(
+            input_ids=input_ids, attention_mask=attention_mask, labels=labels
+        ).loss
+        loss.backward()
+        return loss.detach()
+
+    total_tokens = (labels != -100).sum()
+    total_loss = torch.zeros((), device=labels.device)
+    for ids, mask, micro_labels in zip(
+        input_ids.tensor_split(grad_accum_steps),
+        attention_mask.tensor_split(grad_accum_steps),
+        labels.tensor_split(grad_accum_steps),
+    ):
+        tokens = (micro_labels != -100).sum()
+        if len(ids) == 0 or tokens == 0:
+            continue
+        micro_loss = model(
+            input_ids=ids, attention_mask=mask, labels=micro_labels
+        ).loss
+        weighted = micro_loss * (tokens / total_tokens)
+        weighted.backward()
+        total_loss += weighted.detach().float()
+    return total_loss
+
+
 def train_model(
     model, tokenizer, corpus_objects: list, cfg: RunConfig, verbose: bool = True
 ) -> None:
@@ -372,6 +412,8 @@ def train_model(
         print(f"  Model:        {cfg.modelname}")
         print(f"  Epochs:       {num_epochs}")
         print(f"  Batch size:   {batch_size}")
+        if cfg.grad_accum_steps > 1:
+            print(f"  Micro-batches:{cfg.grad_accum_steps} per batch")
         print(f"  Learning rate:{cfg.learning_rate}")
         print(f"  Max length:   {max_length} tokens")
         print(f"  Warmup:       {warmup_steps} steps")
@@ -515,14 +557,13 @@ def train_model(
             batch_start = step * batch_size
             batch_end = min((step + 1) * batch_size, n_samples_total)
 
-            x = {
-                "input_ids": xx_input_ids[batch_start:batch_end],
-                "attention_mask": xx_attention[batch_start:batch_end],
-            }
-            y_input_ids_batch = yy_input_ids[batch_start:batch_end]
-            loss = model(**x, labels=y_input_ids_batch).loss
-
-            loss.backward()
+            loss = forward_backward(
+                model,
+                xx_input_ids[batch_start:batch_end],
+                xx_attention[batch_start:batch_end],
+                yy_input_ids[batch_start:batch_end],
+                grad_accum_steps=cfg.grad_accum_steps,
+            )
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
             scheduler.step()

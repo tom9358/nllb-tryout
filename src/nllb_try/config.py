@@ -39,6 +39,9 @@ class RunConfig:
 
     # Training parameters
     batch_size: int = 25
+    # Split each batch into this many micro-batches to save GPU memory. The
+    # update is identical to the full batch (token-weighted loss).
+    grad_accum_steps: int = 1
     learning_rate: float = 1e-4
     max_chars: int | None = 200
     max_length: int = 43  # Tokens

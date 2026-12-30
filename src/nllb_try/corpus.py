@@ -1,6 +1,6 @@
 import os
-import random
 
+import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -18,10 +18,12 @@ from .downloadtatoeba import main_download
 # *training* set of another, as the model has seen the exact encoder/decoder
 # input during training, which inflates validation scores.
 #
-# To prevent this we perform a **global sentence-ID hold-out**: we collect
-# every unique Tatoeba sentence ID across all pairs, randomly set aside 2%
-# of them, and assign any translation pair that touches a held-out ID to
-# validation in *every* corpus. Because IDs are shared across pairs, the
+# To prevent this we perform a **global sentence-ID hold-out**: a seeded hash
+# of each Tatoeba sentence ID sets aside about 2% of all IDs, and any
+# translation pair that touches a held-out ID goes to validation in *every*
+# corpus. Because the decision depends only on the ID itself, adding or
+# removing languages, or downloading a newer Tatoeba export, never moves an
+# existing sentence between training and validation. Because IDs are shared across pairs, the
 # effective validation percentage per pair will be higher than 2%.
 # In one brief test this was ~3-4%, which I find completely acceptable.
 #
@@ -163,12 +165,24 @@ def load_tatoeba(src: str, trg: str, cfg: RunConfig) -> pd.DataFrame:
     return df[["src_id", "trg_id", "source_sentence", "target_sentence"]]
 
 
+def _is_held_out(ids) -> np.ndarray:
+    """Seeded per-ID hold-out decision (SplitMix64 hash), independent of other IDs."""
+    x = np.asarray(ids, dtype=np.uint64) + np.uint64(SPLIT_SEED)
+    with np.errstate(over="ignore"):
+        x = x + np.uint64(0x9E3779B97F4A7C15)
+        x = (x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        x = (x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        x = x ^ (x >> np.uint64(31))
+    return x < np.uint64(int(GLOBAL_HOLDOUT_FRACTION * 2**64))
+
+
 def _global_tatoeba_split(tatoeba_corpora: list[TatoebaCorpus]) -> None:
     """Split all Tatoeba corpora using a single global set of held-out sentence IDs.
 
     1. Collect every unique sentence ID across all pairs.
-    2. Randomly hold out ``GLOBAL_HOLDOUT_FRACTION`` of them (seeded for
-       reproducibility).
+    2. Hold out about ``GLOBAL_HOLDOUT_FRACTION`` of them with a seeded
+       per-ID hash, so each ID's split is stable across language sets and
+       Tatoeba exports.
     3. For each corpus, any translation pair where *either* the source or
        target ID is in the held-out set goes to validation; the rest goes
        to training.
@@ -185,23 +199,18 @@ def _global_tatoeba_split(tatoeba_corpora: list[TatoebaCorpus]) -> None:
         all_ids.update(corpus.df["src_id"])
         all_ids.update(corpus.df["trg_id"])
 
-    # Step 2 — sample held-out IDs
-    all_ids_sorted = sorted(all_ids)
-    holdout_n = int(len(all_ids_sorted) * GLOBAL_HOLDOUT_FRACTION)
-    rng = random.Random(SPLIT_SEED)
-    holdout_ids = set(rng.sample(all_ids_sorted, holdout_n))
+    # Step 2 — hash-select held-out IDs
+    holdout_n = int(_is_held_out(list(all_ids)).sum())
 
     print(
-        f"Global Tatoeba split: {len(all_ids_sorted):,} unique sentence IDs, "
-        f"{holdout_n:,} ({GLOBAL_HOLDOUT_FRACTION:.0%}) held out for validation"
+        f"Global Tatoeba split: {len(all_ids):,} unique sentence IDs, "
+        f"{holdout_n:,} (~{GLOBAL_HOLDOUT_FRACTION:.0%}) held out for validation"
     )
 
     # Step 3 — split each corpus
     sentence_cols = ["source_sentence", "target_sentence"]
     for corpus in tatoeba_corpora:
-        is_val = corpus.df["src_id"].isin(holdout_ids) | corpus.df["trg_id"].isin(
-            holdout_ids
-        )
+        is_val = _is_held_out(corpus.df["src_id"]) | _is_held_out(corpus.df["trg_id"])
         corpus.df_validate = corpus.df.loc[is_val, sentence_cols].reset_index(drop=True)
         corpus.df_train = corpus.df.loc[~is_val, sentence_cols].reset_index(drop=True)
 

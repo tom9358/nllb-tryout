@@ -49,6 +49,18 @@ def main() -> None:
         default="facebook/nllb-200-distilled-600M",
         help="Used to find the source run when --source-run is omitted.",
     )
+    parser.add_argument(
+        "--num-epochs",
+        type=int,
+        default=1,
+        help="2 gives every clean focus pair once in each direction (issue #37).",
+    )
+    parser.add_argument(
+        "--grad-accum-steps",
+        type=int,
+        default=1,
+        help="Micro-batches per batch to reduce GPU memory; the update is unchanged.",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -58,7 +70,12 @@ def main() -> None:
         source_variant, args.source_modelname
     )
     corpora, cfg = build_continuation(
-        args.variant, source_run, args.device, source_epoch=args.source_epoch
+        args.variant,
+        source_run,
+        args.device,
+        source_epoch=args.source_epoch,
+        num_epochs=args.num_epochs,
+        grad_accum_steps=args.grad_accum_steps,
     )
     print_plan(f"Kreuze Phase 2b: {args.variant}", corpora, cfg)
     if args.dry_run:
