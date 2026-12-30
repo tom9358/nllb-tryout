@@ -37,6 +37,22 @@ RECIPE = dict(
 )
 
 
+def with_batch_size(cfg: RunConfig, batch_size: int | None) -> RunConfig:
+    """Override the recipe batch size, keeping warmup at the same sample count.
+
+    Non-default batch sizes are tagged in the run id (``-bs64``) so their run
+    directories cannot be confused with recipe runs of the same seed.
+    """
+    if batch_size is None or batch_size == cfg.batch_size:
+        return cfg
+    return replace(
+        cfg,
+        batch_size=batch_size,
+        warmup_steps=round(cfg.warmup_steps * cfg.batch_size / batch_size),
+        run_id=f"{cfg.run_id}-bs{batch_size}",
+    )
+
+
 def focus_pair(cfg: RunConfig) -> tuple[str, str]:
     return (cfg.similar_lang_nllb, cfg.new_lang_nllb)
 

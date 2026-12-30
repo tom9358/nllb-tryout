@@ -9,7 +9,7 @@ from transformers import M2M100Config, M2M100ForConditionalGeneration
 
 from nllb_try.config import RunConfig
 from nllb_try.corpus import BaseParallelCorpus
-from nllb_try.recipe import _get_pooled_focus_size, get_source_checkpoint
+from nllb_try.recipe import _get_pooled_focus_size, get_source_checkpoint, with_batch_size
 from nllb_try.train import (
     _get_direction_mask,
     _get_model_initialization,
@@ -182,6 +182,18 @@ class ModelInitializationTests(unittest.TestCase):
 
             self.assertEqual(checkpoint, expected)
             self.assertEqual(source_epoch, 8)
+
+
+class BatchSizeOverrideTests(unittest.TestCase):
+    def test_warmup_keeps_sample_count_and_run_id_is_tagged(self):
+        cfg = RunConfig(batch_size=256, warmup_steps=70, run_id="run")
+
+        small = with_batch_size(cfg, 64)
+
+        self.assertEqual(small.batch_size, 64)
+        self.assertEqual(small.warmup_steps, 280)
+        self.assertEqual(small.run_id, "run-bs64")
+        self.assertIs(with_batch_size(cfg, 256), cfg)
 
 
 class GradientAccumulationTests(unittest.TestCase):

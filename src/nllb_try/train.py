@@ -1,4 +1,5 @@
 import math
+import shutil
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -581,6 +582,8 @@ def train_model(
         epoch_dir = checkpoints_dir / f"epoch{epoch + 1}"
         model.save_pretrained(str(epoch_dir))
         tokenizer.save_pretrained(str(epoch_dir))
+        if cfg.keep_last_checkpoint_only and epoch > 0:
+            shutil.rmtree(checkpoints_dir / f"epoch{epoch}")
         cleanup()
 
     # Plotting and saving the losses

@@ -24,7 +24,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 os.chdir(REPO_ROOT)
 
 from nllb_try.config import RunConfig
-from nllb_try.recipe import build_experiment, print_plan
+from dataclasses import replace
+
+from nllb_try.recipe import build_experiment, print_plan, with_batch_size
 from nllb_try.train import main_train
 
 GEMMA_CORPUS = "data/kreuze/kreuze_synthetic_gemma50.csv"
@@ -48,10 +50,20 @@ def main() -> None:
         help="Comma-separated Tatoeba codes; must include nld and gos (Latin script).",
     )
     parser.add_argument(
+        "--batch-size",
+        type=int,
+        help="Override the recipe batch size (256); warmup keeps the same sample count.",
+    )
+    parser.add_argument(
         "--grad-accum-steps",
         type=int,
         default=1,
         help="Micro-batches per batch to reduce GPU memory; the update is unchanged.",
+    )
+    parser.add_argument(
+        "--keep-last-checkpoint",
+        action="store_true",
+        help="Only keep the final epoch checkpoint (saves ~2.6 GB per epoch for 1.3B).",
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -71,6 +83,7 @@ def main() -> None:
         device=args.device,
     )
     corpora, cfg = build_experiment(args.variant, cfg)
+    cfg = replace(with_batch_size(cfg, args.batch_size), keep_last_checkpoint_only=args.keep_last_checkpoint)
     print_plan(f"Kreuze Phase 2: {args.variant}", corpora, cfg)
     if args.dry_run:
         return

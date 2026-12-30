@@ -47,6 +47,7 @@ class RunConfig:
     max_length: int = 43  # Tokens
     warmup_steps: int = 110
     num_epochs: int = 12
+    keep_last_checkpoint_only: bool = False  # delete earlier epochN dirs
     sampling_temperature: float = (
         5.0  # Temperature for balanced corpus sampling (1=proportional, inf=equal)
     )

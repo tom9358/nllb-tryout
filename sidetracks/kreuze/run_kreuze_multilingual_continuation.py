@@ -8,7 +8,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 os.chdir(REPO_ROOT)
 
-from nllb_try.recipe import build_continuation, print_plan
+from nllb_try.recipe import build_continuation, print_plan, with_batch_size
 from nllb_try.train import main_train
 
 
@@ -56,6 +56,11 @@ def main() -> None:
         help="2 gives every clean focus pair once in each direction (issue #37).",
     )
     parser.add_argument(
+        "--batch-size",
+        type=int,
+        help="Override the recipe batch size (256); warmup keeps the same sample count.",
+    )
+    parser.add_argument(
         "--grad-accum-steps",
         type=int,
         default=1,
@@ -77,6 +82,7 @@ def main() -> None:
         num_epochs=args.num_epochs,
         grad_accum_steps=args.grad_accum_steps,
     )
+    cfg = with_batch_size(cfg, args.batch_size)
     print_plan(f"Kreuze Phase 2b: {args.variant}", corpora, cfg)
     if args.dry_run:
         return
